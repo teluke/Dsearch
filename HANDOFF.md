@@ -1,7 +1,7 @@
 # 工作文件 · 项目交接文档（HANDOFF）
 
 > 用途：删掉对话后，从这个文件就能接上进度，不用重新问一遍。
-> 最后更新：2026-11-28 15:40 ｜ 当前版本：**v2.42.0** ｜ 缓存：`gongzuowenjian-v87`
+> 最后更新：2026-12-01 ｜ 当前版本：**v2.43.0** ｜ 缓存：`gongzuowenjian-v88`
 
 ---
 
@@ -53,11 +53,12 @@ node server.js                      # 静态服务，端口 5173
 
 ## 3. 当前状态
 
-- 版本 `APP_VERSION = '2.42.0'`（`js/app.js` 第 4 行），页脚 `工作文件 v2.42.0`
-- SW 缓存 `gongzuowenjian-v87`，清单已含三张云图：`./assets/sky/clouds-{m,t,d}-still.webp`
+- 版本 `APP_VERSION = '2.43.0'`（`js/app.js` 第 4 行），页脚 `工作文件 v2.43.0`
+- SW 缓存 `gongzuowenjian-v88`，清单含三张云图与四张新图标
+- 图标：`icon-192/512.png`（圆角透明，any）、`icon-512-maskable.png`（方底，安卓自适应）、`icon-192-ios.png`（方底不透明，iOS）；SVG 母版在 `.workbuddy/tmp/icon-a-vector*.svg`
 - `css/sky.css` 39KB（v2.40 时是 654KB，云图 base64 已全部移出）
-- Git：tag `v2.42.0`（commit `832457d`），已推 `origin/main`，Pages 已生效（线上验收 34/0）
-- 工作区干净，无未提交改动
+- Git：tag `v2.43.0`（commit 待发版补），推送状态见日志
+- 工作区：改完待提交
 
 ---
 
@@ -136,6 +137,13 @@ python .workbuddy/tmp/make-cloud-anim.py    # 输出 工作文件/assets/sky/*.w
 | `markDaypart()` / `data-daypart` | 云影按太阳高度调长 | 云影没了，留着只是每 10 分钟触发一次全站样式重算 |
 
 ## 5. 近期版本做了什么
+
+### v2.43.0 — 云朵小狗矢量图标 / 四用途导出
+1. 用 `cloud-2.png`（眯眼笑吐舌）做新图标，替换原齿轮方块；浅蓝渐变圆角底 + 轻投影
+2. vtracer 描成 2892 条 SVG 路径（0 位图 / base64），母版留 `.workbuddy/tmp/icon-a-vector.svg` 与 `icon-a-vector-maskable.svg`
+3. 四张 PNG 各管一件事：`icon-192/512.png` 给浏览器与 Android `any`；`icon-512-maskable.png` 方底 + 狗体在安全圆内；`icon-192-ios.png` 方底不透明，避免 iOS 给透明角填黑
+4. `manifest.json` maskable 指向新文件，`index.html` apple-touch-icon 指向 iOS 版，SW 缓存 `v88`
+5. `audit-v243.js` 21/21；顺手修掉 `audit-v242.js` 硬编码缓存号、`audit-searchview.js` F4b 依赖跑测星期几的假阴性
 
 ### v2.42.0 — 主动更新 / 可点提示条 / 脱敏存档 / 工作区归档
 1. SW 更新从「等浏览器自己查」改为「启动 + focus + 回前台主动 `reg.update()`」，60 秒节流
@@ -248,6 +256,7 @@ node audit-v237.js
 
 | 脚本 | 项数 | 覆盖 |
 | --- | --- | --- |
+| `audit-v243.js` | 21 | 四张图标尺寸/透明角、manifest 与 HTML 指向、SW 缓存号与清单、三处版本号一致 |
 | `audit-v242.js` | 14 | 更新条默认隐藏、关闭不刷新、主动检查与节流、真实 SW 更新出条且输入不被清掉 |
 | `audit-v241.js` | 38 | 三档云图分档与零动画、贴图低 alpha 为浅色、首末行列透明、云顶在顶栏下、连切 8 页与滚动后背景几何不变、sky.css < 60KB 无内嵌云图、输入框不失焦、组字期间不检索、结果 60 行上限、查看器编辑入口 |
 | `audit-v237.js` | 20 | 滚动冻结全部天空动画、停手恢复不跳帧、桌面三云区间分离、手机端同样生效 |
