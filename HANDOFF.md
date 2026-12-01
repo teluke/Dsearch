@@ -1,7 +1,7 @@
 # 工作文件 · 项目交接文档（HANDOFF）
 
 > 用途：删掉对话后，从这个文件就能接上进度，不用重新问一遍。
-> 最后更新：2026-12-01 ｜ 当前版本：**v2.43.0** ｜ 缓存：`gongzuowenjian-v88`
+> 最后更新：2026-12-01 ｜ 当前版本：**v2.44.0** ｜ 缓存：`gongzuowenjian-v89`
 
 ---
 
@@ -53,8 +53,8 @@ node server.js                      # 静态服务，端口 5173
 
 ## 3. 当前状态
 
-- 版本 `APP_VERSION = '2.43.0'`（`js/app.js` 第 4 行），页脚 `工作文件 v2.43.0`
-- SW 缓存 `gongzuowenjian-v88`，清单含三张云图与四张新图标
+- 版本 `APP_VERSION = '2.44.0'`（`js/app.js` 第 4 行），页脚 `工作文件 v2.44.0`
+- SW 缓存 `gongzuowenjian-v89`，清单含三张云图与四张新图标
 - 图标：`icon-192/512.png`（圆角透明，any）、`icon-512-maskable.png`（方底，安卓自适应）、`icon-192-ios.png`（方底不透明，iOS）；SVG 母版在 `.workbuddy/tmp/icon-a-vector*.svg`
 - `css/sky.css` 39KB（v2.40 时是 654KB，云图 base64 已全部移出）
 - Git：tag `v2.43.0`（commit `52c8a75`），已推 `origin/main` 与 tag，Pages 已生效（线上验收 13/0）
@@ -137,6 +137,13 @@ python .workbuddy/tmp/make-cloud-anim.py    # 输出 工作文件/assets/sky/*.w
 | `markDaypart()` / `data-daypart` | 云影按太阳高度调长 | 云影没了，留着只是每 10 分钟触发一次全站样式重算 |
 
 ## 5. 近期版本做了什么
+
+### v2.44.0 — 侧栏云狗 / 搜索清词 / 教学周顺延 / 按周次匹配文件
+1. 侧栏 `.nav-logo` 改成 `<img src="assets/icon-192.png">`，复用已部署图标，CSS 从 `svg` 规则换成 `img`
+2. `switchTabNow()` 只在真正离开 `search` 栏目时清掉 `#globalSearch`、`#pageSearch` 与 `state.search.q`；主页输入跳查询不清
+3. `scheduleWeekAnchor` 存设置当天周一；`rollWeekIfNeeded()` 跨自然周按差数加 N（上限 60），回前台和每小时各查一次；手动改周重设锚点，老数据只补锚点不跳周
+4. `weekNamedDocs(week)` 只在当前课表系列里按文件名 `第N周课表` 匹配；命中即作为课程提取与「原文件放大」数据源，没命中才回退 `scheduleDocIds`。预览 id 不在当前列表时退回第一份
+5. `audit-v244.js` 25/25；全量 16 套回归全过；原 `audit-v243.js` 的版本断言改成一致性断言，后续升版不再假失败
 
 ### v2.43.0 — 云朵小狗矢量图标 / 四用途导出
 1. 用 `cloud-2.png`（眯眼笑吐舌）做新图标，替换原齿轮方块；浅蓝渐变圆角底 + 轻投影
@@ -256,7 +263,8 @@ node audit-v237.js
 
 | 脚本 | 项数 | 覆盖 |
 | --- | --- | --- |
-| `audit-v243.js` | 21 | 四张图标尺寸/透明角、manifest 与 HTML 指向、SW 缓存号与清单、三处版本号一致 |
+| `audit-v244.js` | 25 | 侧栏云狗 logo、离开查询清词、教学周跨周顺延与不倒扣、按周次匹配课表文件与预览回退 |
+| `audit-v243.js` | 21 | 四张图标尺寸/透明角、manifest 与 HTML 指向、SW 缓存号与清单、版本号一致性 |
 | `audit-v242.js` | 14 | 更新条默认隐藏、关闭不刷新、主动检查与节流、真实 SW 更新出条且输入不被清掉 |
 | `audit-v241.js` | 38 | 三档云图分档与零动画、贴图低 alpha 为浅色、首末行列透明、云顶在顶栏下、连切 8 页与滚动后背景几何不变、sky.css < 60KB 无内嵌云图、输入框不失焦、组字期间不检索、结果 60 行上限、查看器编辑入口 |
 | `audit-v237.js` | 20 | 滚动冻结全部天空动画、停手恢复不跳帧、桌面三云区间分离、手机端同样生效 |

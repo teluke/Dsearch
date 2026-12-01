@@ -13,7 +13,7 @@
     events: { seriesId: null, seg: 'cycle', visible: 100 },
     search: { q: '', seriesId: null, ext: null, filterWords: [], activeFilters: [], limit: 60 },
     home: { day: '' },
-    schedule: { docIds: [], keywords: [], week: 1, courses: {}, useAuto: true, previewId: null, objUrl: null, seriesName: '课表', fieldKeywords: {}, activeKeywords: [], day: null, viewWeek: null, folds: { kw: false, week: false } },
+    schedule: { docIds: [], keywords: [], week: 1, weekAnchor: '', courses: {}, useAuto: true, previewId: null, objUrl: null, seriesName: '课表', fieldKeywords: {}, activeKeywords: [], day: null, viewWeek: null, folds: { kw: false, week: false } },
     loaded: false,
     memoEditId: null,
     docs: [],
@@ -39,6 +39,35 @@
     if (g && c) c.hidden = !g.value;
   }
 
+  /* 教学周跨自然周顺延：锚点记设置当天的周一，同一周内不动。
+     时钟被往回调时只把锚点拉回来，不倒扣周数。 */
+  async function rollWeekIfNeeded(sc) {
+    const monday = DB.toISO(mondayOf(DB.todayISO()));
+    const anchor = String(sc.weekAnchor || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(anchor)) {
+      sc.weekAnchor = monday;
+      return false;
+    }
+    if (anchor === monday) return false;
+    const diff = Math.round((Date.parse(monday + 'T00:00:00') - Date.parse(anchor + 'T00:00:00')) / 604800000);
+    sc.weekAnchor = monday;
+    if (diff <= 0 || diff >= 260) return false;
+    sc.week = Math.min(60, sc.week + diff);
+    sc.viewWeek = null;
+    return true;
+  }
+
+  async function checkWeekRollover() {
+    const changed = await rollWeekIfNeeded(state.schedule);
+    if (!changed) return false;
+    await DB.setSettings({
+      scheduleWeek: state.schedule.week,
+      scheduleWeekAnchor: state.schedule.weekAnchor
+    });
+    if (state.tab === 'schedule') await render('schedule');
+    return true;
+  }
+
   async function loadAll() {
     state.docs = await DB.allDocuments();
     clearScheduleCache();
@@ -54,6 +83,12 @@
       sc.docIds = (await DB.getSetting('scheduleDocIds', [])) || [];
       sc.keywords = (await DB.getSetting('scheduleKeywords', null)) || SCHEDULE_DEFAULT_KW.slice();
       sc.week = (await DB.getSetting('scheduleWeek', 1)) || 1;
+      /* 教学周绑定设置那一天所在的自然周：当周内不动，跨周按相差周数顺延。
+         老数据没有锚点，记下今天所在周即可，原周数不跳。 */
+      sc.weekAnchor = String((await DB.getSetting('scheduleWeekAnchor', '')) || '');
+      if (await rollWeekIfNeeded(sc)) {
+        await DB.setSettings({ scheduleWeek: sc.week, scheduleWeekAnchor: sc.weekAnchor });
+      }
       sc.courses = (await DB.getSetting('scheduleCourses', {})) || {};
       sc.useAuto = (await DB.getSetting('scheduleUseAuto', true)) !== false;
       sc.previewId = (await DB.getSetting('schedulePreviewId', null)) || null;
@@ -91,6 +126,7 @@
       scheduleDocIds: sc.docIds,
       scheduleKeywords: sc.keywords,
       scheduleWeek: sc.week,
+      scheduleWeekAnchor: sc.weekAnchor || DB.toISO(mondayOf(DB.todayISO())),
       scheduleCourses: sc.courses,
       scheduleUseAuto: sc.useAuto,
       schedulePreviewId: sc.previewId,
@@ -1121,7 +1157,30 @@
       .sort(function (a, b) { return String(b.archiveDate || '').localeCompare(String(a.archiveDate || '')); });
   }
 
+  /* 当前正在看的周次：手动点过周次条就用那周，否则跟随教学周 */
+  function currentScheduleWeek() {
+    const sc = state.schedule;
+    return sc.viewWeek || sc.week || 1;
+  }
+
+  /* 文件名含「第N周课表」的自动归到那一周；只在当前课表系列里找。
+     全角数字先转半角，兼容「第13周课表信息 (50).xls」这类名字。 */
+  function weekNamedDocs(week) {
+    const n = parseInt(week, 10);
+    if (!n || n < 1) return [];
+    const re = new RegExp('第\\s*0?' + n + '\\s*周.{0,4}课表');
+    return scheduleSeriesDocs().filter(function (d) {
+      const name = String(d.name || '').replace(/[０-９]/g, function (c) {
+        return String.fromCharCode(c.charCodeAt(0) - 65296);
+      });
+      return re.test(name);
+    });
+  }
+
   function scheduleSelectedDocs() {
+    /* 命名命中当前周次的文件优先，没命中才用「选择文件」里勾的 */
+    const auto = weekNamedDocs(currentScheduleWeek());
+    if (auto.length) return auto;
     const allowed = scheduleSeriesDocs();
     const ids = {};
     allowed.forEach(function (d) { ids[d.id] = true; });
@@ -1658,7 +1717,8 @@
       return emptyBlock('「' + esc(seriesNameText || '课表') + '」系列里还没有文件',
         '点「原文件放大」右侧的「选择文件」，加入课表文件');
     }
-    const d = scheduleDocById(previewId) || docs[0];
+    /* 自动匹配换了文件后，旧 previewId 可能不在当前列表里，不能拿它预览 */
+    const d = docs.filter(function (x) { return x.id === previewId; })[0] || docs[0];
     const kind = Parser.kindOf(d.name);
     /* 图片、PDF 才有得看：其余格式（xls、docx…）只留一行说明，模块按文字高度收起，
        不再撑出一个 260px 的空框等人点 */
@@ -1749,12 +1809,13 @@
   /* 课表页：周条选日期、周次按键选周，课程按「选中日 + 选中周」过滤 */
   function scheduleHtml(todayStr) {
     const sc = state.schedule;
+    const curWeek = (sc.week == null || sc.week === '') ? 1 : sc.week;
+    const week = currentScheduleWeek();
     const docs = scheduleSelectedDocs();
+    const autoDocs = weekNamedDocs(week);
     const todayIdx = weekdayIndex(todayStr);
     const dayIdx = sc.day == null ? todayIdx : sc.day;
     const isToday = dayIdx === todayIdx;
-    const curWeek = (sc.week == null || sc.week === '') ? 1 : sc.week;
-    const week = sc.viewWeek || curWeek;
     const sameAsToday = isToday && week === curWeek;
     const monday = mondayOf(todayStr);
     const dayDate = dateOffset(monday, dayIdx);
@@ -1890,7 +1951,8 @@
       '<button class="btn" data-sched-edit type="button">' + UI.icon('edit') + '编辑课程</button>' +
       '<button class="btn' + (sc.useAuto ? '' : ' primary') + '" data-sched-mode type="button">' + (sc.useAuto ? '切换到手动编辑' : '直接使用提取结果') + '</button>' +
       '</div>' +
-      '<div class="section-title"><span>原文件放大</span><span class="title-side"><span class="count">' + esc(sc.seriesName) + ' 系列 · ' + docs.length + ' 份</span>' +
+      '<div class="section-title"><span>原文件放大</span><span class="title-side"><span class="count">' + esc(sc.seriesName) + ' 系列 · ' + docs.length + ' 份' +
+      (autoDocs.length ? ' · 第 ' + week + ' 周自动匹配' : ' · 未匹配第 ' + week + ' 周，用已选文件') + '</span>' +
       '<button class="section-link" data-sched-docs type="button" title="改系列名或勾选课表文件">选择文件' + UI.icon('chev') + '</button>' +
       '</span></div>' +
       scheduleFilePreviewHtml(docs, sc.previewId, sc.seriesName);
@@ -1941,16 +2003,19 @@
         return emptyBlock('「' + esc(name) + '」系列里还没有文件', '改系列名，或先在归档里建一个同名系列');
       }
       const picked = (state.schedule.docIds || []).map(String);
+      const autoIds = {};
+      weekNamedDocs(currentScheduleWeek()).forEach(function (d) { autoIds[d.id] = true; });
       return allowed.map(function (d) {
         const kind = Parser.kindOf(d.name);
         return '<label class="pick-row neu"><input type="checkbox" value="' + d.id + '"' + (picked.indexOf(String(d.id)) >= 0 ? ' checked' : '') + '>' +
           '<span class="icon-box ' + kind + '">' + UI.icon(UI.kindIcon(kind)) + '</span>' +
-          '<span class="pr-main"><b>' + esc(d.name) + '</b><small>' + esc(d.archiveDate || '') + ' · ' + esc(UI.fmtSize(d.size || 0)) + '</small></span></label>';
+          '<span class="pr-main"><b>' + esc(d.name) + '</b><small>' + esc(d.archiveDate || '') + ' · ' + esc(UI.fmtSize(d.size || 0)) +
+          (autoIds[d.id] ? ' · 第 ' + currentScheduleWeek() + ' 周自动匹配' : '') + '</small></span></label>';
       }).join('');
     }
 
     UI.openDrawer('选择课表文件',
-      '<p class="drawer-hint">这里只显示指定系列里的文件，系列名可以改。工号、电话等隐私字段不会参与提取。</p>' +
+      '<p class="drawer-hint">只显示当前系列里的文件。文件名含「第 N 周课表」的会按周次自动启用；没匹配到时才用下面勾选的文件。隐私字段不参与提取。</p>' +
       '<div class="sched-series-row"><input class="input" id="schedSeriesInput" value="' + esc(state.schedule.seriesName || '课表') + '" aria-label="课表系列名">' +
       '<button class="btn" data-sched-series-apply type="button">应用</button></div>' +
       '<div id="schedPickList">' + listHtml(state.schedule.seriesName || '课表') + '</div>' +
@@ -2235,7 +2300,7 @@
 
   async function openScheduleWeekEditor() {
     UI.openDrawer('第几周',
-      '<p class="drawer-hint">手动填写当前教学周，会放大显示在课表顶部。</p>' +
+      '<p class="drawer-hint">手动填写当前教学周。设置后这一周内保持不变，进入下一周自动加一。</p>' +
       '<input class="input" id="schedWeekInput" type="number" min="1" max="60" value="' + esc(String(state.schedule.week || 1)) + '">' +
       '<div class="drawer-foot"><button class="btn primary" data-sched-week-save type="button">保存</button></div>',
       function (body) {
@@ -2243,6 +2308,7 @@
           if (!e.target.closest('[data-sched-week-save]')) return;
           const v = parseInt(body.querySelector('#schedWeekInput').value, 10);
           state.schedule.week = (v > 0 && v <= 60) ? v : 1;
+          state.schedule.weekAnchor = DB.toISO(mondayOf(DB.todayISO()));
           state.schedule.viewWeek = null;
           saveSchedule().then(function () { UI.closeDrawer(); render('schedule'); });
         };
@@ -5527,6 +5593,7 @@
     refresh: refresh,
     go: go,
     setSearchQuery: setSearchQuery,
+    checkWeekRollover: checkWeekRollover,
     syncGlobalClear: function () { syncGlobalClear(); },
     handleFiles: handleFiles,
     openSeriesForm: openSeriesForm,

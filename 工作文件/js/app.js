@@ -1,7 +1,7 @@
 /* 应用启动、路由与全局交互 */
 
 (function () {
-  window.APP_VERSION = '2.43.0';
+  window.APP_VERSION = '2.44.0';
   const $ = UI.$;
   const $$ = UI.$$;
   const TABS = ['home', 'schedule', 'archive', 'records', 'stats', 'events', 'search', 'settings'];
@@ -92,6 +92,20 @@
     const oldTab = oldView ? oldView.getAttribute('data-tab') : null;
     const target = document.querySelector('.view[data-tab="' + tab + '"]');
     const changed = !!oldView && oldTab !== tab;
+    /* 离开「信息查询」就丢掉上一次的检索词：输入框、结果状态一起清。
+       只认真正的栏目切换，查询页内部改词不走这里。 */
+    if (changed && oldTab === 'search') {
+      const gi = $('#globalSearch');
+      const gc = $('#globalSearchClear');
+      if (gi) gi.value = '';
+      if (gc) gc.hidden = true;
+      const pi = $('#view-search #pageSearch');
+      if (pi) pi.value = '';
+      const s = Views.state.search;
+      s.q = '';
+      s.activeFilters = [];
+      s.limit = 60;
+    }
     /* v2.34：渲染期间旧页继续显示，目标页移到文档流外隐藏渲染。
        旧版先把旧页撤掉再等新页渲染，中间两页都不在画面里，只剩亮天空，
        看起来就是切页时背景爆闪。 */
@@ -667,6 +681,16 @@
 
     /* 空闲后自动补提取正文，扩充全文搜索覆盖面 */
     setTimeout(function () { autoExtractBacklog(); }, 4000);
+
+    /* 页面一直开着跨周时也要顺延：回到前台检查一次，另加每小时兜底 */
+    if (Views.checkWeekRollover) {
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) Views.checkWeekRollover().catch(function () { /* 忽略 */ });
+      });
+      setInterval(function () {
+        Views.checkWeekRollover().catch(function () { /* 忽略 */ });
+      }, 3600000);
+    }
 
     const docs = await DB.allDocuments();
     if (!docs.length) {
