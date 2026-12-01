@@ -57,8 +57,8 @@ node server.js                      # 静态服务，端口 5173
 - SW 缓存 `gongzuowenjian-v89`，清单含三张云图与四张新图标
 - 图标：`icon-192/512.png`（圆角透明，any）、`icon-512-maskable.png`（方底，安卓自适应）、`icon-192-ios.png`（方底不透明，iOS）；SVG 母版在 `.workbuddy/tmp/icon-a-vector*.svg`
 - `css/sky.css` 39KB（v2.40 时是 654KB，云图 base64 已全部移出）
-- Git：tag `v2.43.0`（commit `52c8a75`），已推 `origin/main` 与 tag，Pages 已生效（线上验收 13/0）
-- 工作区干净，无未提交改动
+- Git：commit `1148467` v2.44.0（tag 待发版补），推送状态见日志
+- 工作区：改完待提交
 
 ---
 
