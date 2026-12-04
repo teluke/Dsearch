@@ -13,7 +13,7 @@
     events: { seriesId: null, seg: 'cycle', visible: 100 },
     search: { q: '', seriesId: null, ext: null, filterWords: [], activeFilters: [], limit: 60 },
     home: { day: '' },
-    schedule: { docIds: [], keywords: [], week: 1, weekAnchor: '', courses: {}, useAuto: true, previewId: null, objUrl: null, seriesName: '课表', fieldKeywords: {}, activeKeywords: [], day: null, viewWeek: null, folds: { kw: false, week: false } },
+    schedule: { docIds: [], keywords: [], week: 1, weekAnchor: '', weekAnchorNo: 1, courses: {}, useAuto: true, previewId: null, objUrl: null, seriesName: '课表', fieldKeywords: {}, activeKeywords: [], day: null, viewWeek: null, folds: { kw: false, week: false } },
     loaded: false,
     memoEditId: null,
     docs: [],
@@ -39,20 +39,29 @@
     if (g && c) c.hidden = !g.value;
   }
 
-  /* 教学周跨自然周顺延：锚点记设置当天的周一，同一周内不动。
-     时钟被往回调时只把锚点拉回来，不倒扣周数。 */
+  /* 学期教学周规范：2026-11-30（周一）那一周 = 第 13 周。
+     换学期时在课表页「周次」按钮里改基准日期和那一周的周数。 */
+  const TERM_WEEK_ANCHOR = '2026-11-30';
+  const TERM_WEEK_NO = 13;
+
+  /* 绝对锚点：基准周一固定不动，当前周 = 基准周数 + 相差周数。
+     同一周内重复计算不会叠加；跨到周一自动加一；时钟回拨不倒扣。 */
   async function rollWeekIfNeeded(sc) {
-    const monday = DB.toISO(mondayOf(DB.todayISO()));
     const anchor = String(sc.weekAnchor || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(anchor)) {
+    const baseNo = Number(sc.weekAnchorNo) || 0;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(anchor) || baseNo < 1 || baseNo > 60) {
+      const monday = DB.toISO(mondayOf(DB.todayISO()));
       sc.weekAnchor = monday;
+      sc.weekAnchorNo = sc.week || 1;
       return false;
     }
-    if (anchor === monday) return false;
+    const monday = DB.toISO(mondayOf(DB.todayISO()));
     const diff = Math.round((Date.parse(monday + 'T00:00:00') - Date.parse(anchor + 'T00:00:00')) / 604800000);
-    sc.weekAnchor = monday;
-    if (diff <= 0 || diff >= 260) return false;
-    sc.week = Math.min(60, sc.week + diff);
+    const next = (diff >= 0 && diff < 260)
+      ? Math.max(1, Math.min(60, baseNo + diff))
+      : (sc.week || 1);
+    if (next === sc.week) return false;
+    sc.week = next;
     sc.viewWeek = null;
     return true;
   }
@@ -62,7 +71,8 @@
     if (!changed) return false;
     await DB.setSettings({
       scheduleWeek: state.schedule.week,
-      scheduleWeekAnchor: state.schedule.weekAnchor
+      scheduleWeekAnchor: state.schedule.weekAnchor,
+      scheduleWeekAnchorNo: state.schedule.weekAnchorNo
     });
     if (state.tab === 'schedule') await render('schedule');
     return true;
@@ -83,11 +93,25 @@
       sc.docIds = (await DB.getSetting('scheduleDocIds', [])) || [];
       sc.keywords = (await DB.getSetting('scheduleKeywords', null)) || SCHEDULE_DEFAULT_KW.slice();
       sc.week = (await DB.getSetting('scheduleWeek', 1)) || 1;
-      /* 教学周绑定设置那一天所在的自然周：当周内不动，跨周按相差周数顺延。
-         老数据没有锚点，记下今天所在周即可，原周数不跳。 */
+      /* 教学周用绝对锚点：基准周一固定，按相差周数算出当前周。
+         全新安装套学期规范 2026-11-30 = 第 13 周；
+         老数据已有锚点但没存基准周数，用「原锚点 + 原周数」作基准，不覆盖用户设置。 */
       sc.weekAnchor = String((await DB.getSetting('scheduleWeekAnchor', '')) || '');
+      const savedNo = Number(await DB.getSetting('scheduleWeekAnchorNo', 0)) || 0;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(sc.weekAnchor)) {
+        sc.weekAnchor = TERM_WEEK_ANCHOR;
+        sc.weekAnchorNo = TERM_WEEK_NO;
+      } else if (savedNo < 1 || savedNo > 60) {
+        sc.weekAnchorNo = sc.week;
+      } else {
+        sc.weekAnchorNo = savedNo;
+      }
       if (await rollWeekIfNeeded(sc)) {
-        await DB.setSettings({ scheduleWeek: sc.week, scheduleWeekAnchor: sc.weekAnchor });
+        await DB.setSettings({
+          scheduleWeek: sc.week,
+          scheduleWeekAnchor: sc.weekAnchor,
+          scheduleWeekAnchorNo: sc.weekAnchorNo
+        });
       }
       sc.courses = (await DB.getSetting('scheduleCourses', {})) || {};
       sc.useAuto = (await DB.getSetting('scheduleUseAuto', true)) !== false;
@@ -127,6 +151,7 @@
       scheduleKeywords: sc.keywords,
       scheduleWeek: sc.week,
       scheduleWeekAnchor: sc.weekAnchor || DB.toISO(mondayOf(DB.todayISO())),
+      scheduleWeekAnchorNo: sc.weekAnchorNo || TERM_WEEK_NO,
       scheduleCourses: sc.courses,
       scheduleUseAuto: sc.useAuto,
       schedulePreviewId: sc.previewId,
@@ -2299,17 +2324,33 @@
   }
 
   async function openScheduleWeekEditor() {
+    const sc = state.schedule;
+    const anchorVal = /^\d{4}-\d{2}-\d{2}$/.test(sc.weekAnchor || '')
+      ? sc.weekAnchor : DB.toISO(mondayOf(DB.todayISO()));
     UI.openDrawer('第几周',
-      '<p class="drawer-hint">手动填写当前教学周。设置后这一周内保持不变，进入下一周自动加一。</p>' +
-      '<input class="input" id="schedWeekInput" type="number" min="1" max="60" value="' + esc(String(state.schedule.week || 1)) + '">' +
+      '<p class="drawer-hint">指定某一天所在那一周是第几周。保存后按自然周自动顺延，每周一加一。' +
+      '例：选 11月30日填 13，这一周就是第 13 周，12月7日起变第 14 周。</p>' +
+      '<label class="mini-field"><span>基准日期（所在周）</span>' +
+      '<input class="input" id="schedWeekDate" type="date" value="' + esc(anchorVal) + '"></label>' +
+      '<label class="mini-field"><span>这一周是第几周</span>' +
+      '<input class="input" id="schedWeekInput" type="number" min="1" max="60" value="' + esc(String(sc.weekAnchorNo || sc.week || 1)) + '"></label>' +
+      '<p class="drawer-hint">当前显示：第 ' + esc(String(sc.week || 1)) + ' 周。改基准会重设周次。</p>' +
       '<div class="drawer-foot"><button class="btn primary" data-sched-week-save type="button">保存</button></div>',
       function (body) {
         body.onclick = function (e) {
           if (!e.target.closest('[data-sched-week-save]')) return;
+          const dateVal = body.querySelector('#schedWeekDate').value;
           const v = parseInt(body.querySelector('#schedWeekInput').value, 10);
-          state.schedule.week = (v > 0 && v <= 60) ? v : 1;
-          state.schedule.weekAnchor = DB.toISO(mondayOf(DB.todayISO()));
-          state.schedule.viewWeek = null;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal) || !(v > 0 && v <= 60)) {
+            UI.toast('日期和周次都要填对', 'err');
+            return;
+          }
+          sc.weekAnchor = DB.toISO(mondayOf(dateVal));
+          sc.weekAnchorNo = v;
+          const monday = DB.toISO(mondayOf(DB.todayISO()));
+          const diff = Math.round((Date.parse(monday + 'T00:00:00') - Date.parse(sc.weekAnchor + 'T00:00:00')) / 604800000);
+          sc.week = (diff >= 0 && diff < 260) ? Math.max(1, Math.min(60, v + diff)) : v;
+          sc.viewWeek = null;
           saveSchedule().then(function () { UI.closeDrawer(); render('schedule'); });
         };
       });
